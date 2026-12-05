@@ -482,6 +482,34 @@ function isTextTarget(t){
 document.addEventListener('contextmenu',e=>{if(!isTextTarget(e.target))e.preventDefault();});
 document.addEventListener('selectstart',e=>{if(!isTextTarget(e.target))e.preventDefault();});
 
+/* ===================== T-104 · PlatformBridge 探测层（独立 IIFE；浏览器降级不静默） ===================== */
+const PB=(function(){
+  function available(){
+    return !!(window.PlatformBridge&&typeof window.PlatformBridge==='object');
+  }
+  function call(sub,method,arg){
+    if(!available())return {ok:false,error:'NO_NATIVE_BRIDGE'};
+    try{
+      const root=window.PlatformBridge;
+      const obj=root&&root[sub];
+      if(!obj||typeof obj[method]!=='function')return {ok:false,error:'NO_NATIVE_BRIDGE'};
+      const raw=arg===undefined?obj[method]():obj[method](arg);
+      if(raw==null)return {ok:false,error:'EMPTY_RESPONSE'};
+      try{return JSON.parse(raw);}catch(e){return {ok:false,error:'BAD_JSON'};}
+    }catch(e){return {ok:false,error:'BRIDGE_EXCEPTION'};}
+  }
+  return {available,call};
+})();
+function refreshPlatformStatus(){
+  const el=$('platformStatus');if(!el)return;
+  const root=window.PlatformBridge;
+  const has=k=>!!(root&&root[k]);
+  const items=[];
+  items.push(has('reminders')?'提醒桥：可用':'提醒桥：不可用');
+  items.push(has('note')?'Notein 桥：可用':'Notein 桥：不可用（浏览器降级）');
+  items.push(has('link')?'外链桥：可用':'外链桥：不可用（浏览器降级）');
+  el.textContent=items.join(' · ');
+}
 /* ===================== AI 调用（契约与 v0.2.0 一致，支持多模型） ===================== */
 function aiCfg(){const p=S.providers[S.activeProvider]||S.providers.deepseek;return {baseUrl:(p.baseUrl||'').trim(),model:(p.model||'').trim(),key:(localStorage.getItem(KP+S.activeProvider)||'').trim()};}
 function hasKey(){return (localStorage.getItem(KP+S.activeProvider)||'').trim().length>0;}
@@ -1039,6 +1067,8 @@ function renderKbBody(host){
     <div class="fmt" style="margin-top:6px;font-size:11px;color:var(--ink-3)">支持 PDF / DOC / DOCX / XLSX / PPTX / TXT / MD / PNG / JPG</div>
     <input id="fileIn" type="file" accept=".pdf,.doc,.docx,.xlsx,.pptx,.txt,.md,.png,.jpg,.jpeg" multiple style="display:none" onchange="handleFiles(this)">
     <input id="shotIn" type="file" accept="image/*" multiple style="display:none" onchange="handleShots(this)">
+    <button class="btn sm ghost block" style="margin-top:10px" id="btn-notein-export" onclick="openNoteinExport()">导出到 Notein（当前笔记本 / 全部）</button>
+    <div class="muted" style="margin-top:6px;font-size:11px">只读导出，不改原笔记；浏览器环境会提示「需要 App 内使用」。</div>
   </div>`;
 }
 function typeName(t){return {pdf:'PDF',notes:'笔记',folder:'文件夹'}[t]||t;}
@@ -1168,7 +1198,18 @@ function renderMine(pg){
       <input id="impIn" type="file" accept=".json,application/json,.studypack" style="display:none" onchange="importPack(this)">
       <button class="btn ghost block" style="margin-top:8px" onclick="printQuickCards()">打印速查卡（屏幕/黑白双态）</button>
       <button class="btn ghost block" style="margin-top:8px" id="btn-open-data" onclick="showPage('data')">WebDAV 同步（可选）→</button>
+      <div class="muted" id="platformStatus" style="margin-top:10px;font-size:11px">平台桥状态：—</div>
     </div>
+<div class="card">
+  <h3 style="margin-top:0">每日提醒</h3>
+  <div class="muted">查看精确闹钟权限、去系统设置、设置示例「明早 07:00 摘要」、查看已排条数。</div>
+  <button class="btn block" style="margin-top:8px" id="btn-open-reminders" onclick="openReminders()">打开每日提醒 →</button>
+</div>
+<div class="card">
+  <h3 style="margin-top:0">外部 App 链接</h3>
+  <div class="muted">列出内置 / 自建链接，可新增（label + scheme / uri）、打开、删除自建项。</div>
+  <button class="btn block" style="margin-top:8px" id="btn-open-links" onclick="openLinks()">打开外部 App 链接 →</button>
+</div>
     <div class="card">
       <h3 style="margin-top:0">界面布局</h3>
       <div class="chip-row">
@@ -1182,6 +1223,7 @@ function renderMine(pg){
       <h3 style="margin-top:0">关于</h3>
       <div class="muted">学习助手 StudyAgent · v2.2.0 · 数据全部存本机 IndexedDB；API Key 加密隔离，绝不进入导出包。<br>为遵守「不删断言」，.studypack 数据契约版本仍为 2.0.0（studypack-open-v1）。</div>
     </div>`;
+  refreshPlatformStatus();
 }
 function provRow(id){
   const p=S.providers[id];const on=id===S.activeProvider;
@@ -1426,6 +1468,155 @@ function printQuickCards(){
   w.document.write('<h2>速查卡（黑白可打印态）</h2>'+ (items.length?items.map(e=>`<div style="border:1px solid #999;padding:8px;margin:6px 0"><b>[速查] ${esc(e.knowledgePoint||'')}</b><br>${esc(e.question)}<br><span style="font-size:12px">[${esc(e.difficulty)}]</span></div>`).join(''):'<p>无速查卡</p>')+'<script>window.onload=function(){window.print();}<'+'/script>');
   w.document.close();
 }
+/* ===================== T-104 · Notein 导出（JS 生成完整载荷；浏览器降级明确提示） ===================== */
+/* 逐条等价 Dart cleanFileName：只留 [A-Za-z0-9._-]，其余→_；连续 _ 合并；连续 . (2+)→_；去首尾 ._-；截 40；再去首尾；空则 note；最终不得含 / \ .. */
+function cleanFileName(input){
+  let s=String(input==null?'':input);
+  s=s.replace(/[^A-Za-z0-9._-]/g,'_');
+  s=s.replace(/_+/g,'_');
+  s=s.replace(/\.{2,}/g,'_');
+  s=s.replace(/^[._-]+/,'').replace(/[._-]+$/,'');
+  if(s.length>40)s=s.slice(0,40);
+  s=s.replace(/^[._-]+/,'').replace(/[._-]+$/,'');
+  if(!s)s='note';
+  s=s.replace(/[\/\\]/g,'_').replace(/\.\./g,'_');
+  return s||'note';
+}
+function buildNoteinPayload(blocks,format){
+  const arr=(Array.isArray(blocks)?blocks:[]).map(b=>String(b==null?'':b).trim()).filter(Boolean);
+  const text=arr.join('\n\n');
+  const first=arr[0]||'';
+  let title=(first.slice(0,30)||'').trim();
+  if(!title)title='未命名笔记';
+  const epochSec=Math.floor(Date.now()/1000);
+  const fileName='note-'+cleanFileName(title)+'-'+epochSec+'.'+String(format||'md').toLowerCase();
+  return {noteId:'n-'+epochSec,title,format:String(format||'md').toLowerCase(),text,fileName};
+}
+function openNoteinExport(){
+  if(!PB.available()){
+    feedback('导出到 Notein 需要 App 内使用（浏览器无原生桥）','err');
+    return;
+  }
+  const scopeLabel=kbView?('当前笔记本：'+((S.knowledgeBase.notebooks.find(x=>x.id===kbView)||{}).title||kbView)):'全部笔记';
+  openFormPage('导出到 Notein',`<div class="wsec on">
+      <div class="kv"><span>导出范围</span><b>${esc(scopeLabel)}</b></div>
+      <label class="lbl">格式</label>
+      <select class="field" id="neFormat"><option value="md" selected>Markdown（.md）</option><option value="pdf">PDF（.pdf）</option></select>
+      <div class="muted" style="margin-top:8px">只读导出：把笔记的每个 block 用空行连接成 text 字段，原笔记不改。</div>
+    </div>`,'',
+    `<button class="btn ghost" onclick="closeSheet()">取消</button>
+     <button class="btn" id="btn-notein-do" onclick="doNoteinExport()">导出</button>`);
+}
+function doNoteinExport(){
+  if(!PB.available()){feedback('导出到 Notein 需要 App 内使用（浏览器无原生桥）','err');return;}
+  const fmt=($('neFormat')?$('neFormat').value:'md')||'md';
+  const blocks=[];
+  if(kbView){
+    S.knowledgeBase.entries.filter(e=>e.notebookId===kbView).forEach(e=>{
+      if(e.question)blocks.push(e.question);
+      if(e.answer)blocks.push(e.answer);
+    });
+  }else{
+    S.knowledgeBase.entries.forEach(e=>{
+      if(e.question)blocks.push(e.question);
+      if(e.answer)blocks.push(e.answer);
+    });
+  }
+  if(!blocks.length){feedback('当前范围没有可导出的笔记内容','err');return;}
+  const payload=buildNoteinPayload(blocks,fmt);
+  const r=PB.call('note','openInNotein',JSON.stringify(payload));
+  if(r&&r.ok){closeSheet();feedback('已交给 Notein（'+(r.file||payload.fileName)+'）','ok');}
+  else{
+    const map={'EXPORT_FAILED':'导出失败','NO_SPACE':'存储空间不足','NO_HANDLER':'未安装可接收的 Notein','NO_NATIVE_BRIDGE':'需要 App 内使用','BAD_JSON':'桥返回格式异常'};
+    feedback('导出失败：'+(map[r&&r.error]||(r&&r.error)||'未知错误'),'err');
+  }
+}
+/* ===================== T-104 · 每日提醒（我的页入口；文案按勘误 4） ===================== */
+function openReminders(){
+  if(!PB.available()){feedback('每日提醒需要 App 内使用（浏览器无提醒桥）','err');return;}
+  const perm=PB.call('reminders','permission');
+  const list=PB.call('reminders','list');
+  const items=(list&&list.items&&Array.isArray(list.items))?list.items:[];
+  const exactOk=!!(perm&&perm.ok&&perm.exact);
+  const permText=perm&&perm.ok?(exactOk?'精确闹钟：已允许':'精确闹钟：未允许'):('权限读取失败：'+(perm&&perm.error||'未知'));
+  openSheet(`<h3>每日提醒</h3>
+    <div class="kv"><span>权限状态</span><b>${esc(permText)}</b></div>
+    <div class="muted">API 33+ 精确闹钟在 WebView 内无法弹系统权限框，点「去系统设置」只会跳转到设置页，不承诺「点了就授权成功」。</div>
+    <div class="row" style="gap:8px;margin-top:10px">
+      <button class="btn sm ghost" id="btn-rem-perm" onclick="doReminderPerm()">去系统设置（授权精确闹钟）</button>
+      <button class="btn sm ghost" id="btn-rem-refresh" onclick="openReminders()">刷新状态</button>
+    </div>
+    <h3 style="margin-top:14px">设置示例提醒（明早 07:00 摘要）</h3>
+    <button class="btn block" id="btn-rem-schedule" onclick="doScheduleMorning()">设置明早 07:00 摘要提醒</button>
+    <h3 style="margin-top:14px">已排提醒（${items.length}）</h3>
+    <div id="remList">${items.length?items.map(it=>`<div class="quickcard"><div class="for">${esc(it.title||'')}</div><div class="formula">taskId: ${esc(it.taskId||'')}</div><div class="meta"><span class="tag">${esc(it.mode||'')}</span><button class="btn sm ghost" onclick="doCancelReminder('${esc(it.taskId||'')}')">取消</button></div></div>`).join(''):'<div class="muted">暂无已排提醒</div>'}</div>
+    <button class="btn ghost sm" style="margin-top:10px" onclick="closeSheet()">关闭</button>`);
+}
+function doReminderPerm(){
+  if(!PB.available()){feedback('需要 App 内使用（浏览器无提醒桥）','err');return;}
+  const r=PB.call('reminders','requestPermission');
+  if(r&&r.ok)feedback('已跳转系统设置页，请手动开启精确闹钟权限','ok');
+  else feedback('跳转失败：'+(r&&r.error||'未知错误'),'err');
+}
+function doScheduleMorning(){
+  if(!PB.available()){feedback('需要 App 内使用（浏览器无提醒桥）','err');return;}
+  const now=new Date();
+  const tomorrow=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1,7,0,0,0);
+  const triggerAt=tomorrow.getTime();
+  const payload={taskId:uid('R'),title:'明早摘要',body:'明早 07:00 摘要提醒',triggerAt,mode:'vibration'};
+  const r=PB.call('reminders','schedule',JSON.stringify(payload));
+  if(r&&r.ok)feedback(r.exact?'已排（精确闹钟）':'已排（振动模式）','ok');
+  else feedback('排程失败：'+(r&&r.error||'未知错误'),'err');
+}
+function doCancelReminder(taskId){
+  if(!PB.available()){feedback('需要 App 内使用（浏览器无提醒桥）','err');return;}
+  const r=PB.call('reminders','cancel',String(taskId||''));
+  if(r&&r.ok){feedback('已取消','ok');openReminders();}
+  else feedback('取消失败：'+(r&&r.error||'未知错误'),'err');
+}
+/* ===================== T-104 · 外部 App 链接（我的页入口） ===================== */
+function openLinks(){
+  if(!PB.available()){feedback('外部 App 链接需要 App 内使用（浏览器无链接桥）','err');return;}
+  const list=PB.call('link','list');
+  const items=(list&&list.items&&Array.isArray(list.items))?list.items:[];
+  openSheet(`<h3>外部 App 链接</h3>
+    <div class="muted">内置项带 builtin=true，不可删除；自建项可 open / remove。</div>
+    <div id="linkList">${items.length?items.map(l=>`<div class="quickcard" id="lk-${esc(l.id||'')}">
+      <div class="for">${esc(l.label||'')}${l.builtin?' · 内置':''}</div>
+      <div class="formula">${esc(l.uri||'')}</div>
+      <div class="meta"><span class="tag">${esc(l.id||'')}</span>
+        <button class="btn sm ghost" onclick="doOpenLink('${esc(l.id||'')}')">打开</button>
+        ${l.builtin?'':`<button class="btn sm ghost" onclick="doRemoveLink('${esc(l.id||'')}')">删除</button>`}
+      </div></div>`).join(''):'<div class="muted">暂无链接</div>'}</div>
+    <h3 style="margin-top:14px">新增链接</h3>
+    <label class="lbl">名称</label><input class="field" id="lkLabel" placeholder="如：课程表">
+    <label class="lbl">URI / Scheme</label><input class="field" id="lkUri" placeholder="如：https://... 或 myapp://...">
+    <label class="lbl">兜底 URL（可选）</label><input class="field" id="lkFallback" placeholder="https://...">
+    <button class="btn block" style="margin-top:10px" id="btn-link-add" onclick="doAddLink()">新增</button>
+    <button class="btn ghost sm" style="margin-top:10px" onclick="closeSheet()">关闭</button>`);
+}
+function doAddLink(){
+  if(!PB.available()){feedback('需要 App 内使用（浏览器无链接桥）','err');return;}
+  const label=($('lkLabel')?$('lkLabel').value:'').trim();
+  const uri=($('lkUri')?$('lkUri').value:'').trim();
+  const fallbackUrl=($('lkFallback')?$('lkFallback').value:'').trim();
+  if(!label||!uri){feedback('名称与 URI 均不能为空','err');return;}
+  const r=PB.call('link','add',JSON.stringify({label,uri,fallbackUrl}));
+  if(r&&r.ok){feedback('已新增','ok');openLinks();}
+  else feedback('新增失败：'+(r&&r.error||'未知错误'),'err');
+}
+function doOpenLink(id){
+  if(!PB.available()){feedback('需要 App 内使用（浏览器无链接桥）','err');return;}
+  const r=PB.call('link','open',String(id||''));
+  if(r&&r.ok)feedback('已打开（'+((r.used)||'')+'）','ok');
+  else feedback('打开失败：'+(r&&r.error||'未知错误'),'err');
+}
+function doRemoveLink(id){
+  if(!PB.available()){feedback('需要 App 内使用（浏览器无链接桥）','err');return;}
+  const r=PB.call('link','remove',String(id||''));
+  if(r&&r.ok){feedback('已删除','ok');openLinks();}
+  else feedback('删除失败：'+(r&&r.error||'未知错误'),'err');
+}
 /* ===================== P0-B 弹层：document 顶层、z-index 高于 Dock ===================== */
 function openSheet(html){
   $('modalHost').innerHTML=`<div class="modal-mask" id="saMask" onclick="if(event.target===this)closeSheet()"><div class="sheet" role="dialog">${html}</div></div>`;
@@ -1456,6 +1647,7 @@ renderAll();   // 立即渲染，避免异步恢复期间白屏
   _stateHash=stateHash();
   await loadSecrets();await loadDav();
   renderAll();
+  refreshPlatformStatus();
   if(firstBoot&&!S.onboarded)showOnboarding();  // P2-B：无本地数据 → 首启学情基线引导
 })();
 </script>
