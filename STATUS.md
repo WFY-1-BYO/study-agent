@@ -9,7 +9,7 @@
 | T-101 | 本地通知 / 精确闹钟 | DeepSeek | delivered | 15/15 + 回归通过 |
 | T-102 | 每日摘要通知 | DeepSeek | delivered | 19/19 + 回归通过 |
 | T-103 | 深链跳转 | DeepSeek | delivered | 11/11 + 回归通过 |
-| T-104 | V2.3 UI/交互验收 | — | todo | 页面接线另案 |
+| T-104 | V2.3 UI/交互验收 | DeepSeek | delivered | 13/13 + 回归 590/590；web/assets 同步；CI APK 出包 |
 | T-105 | Notein 导出 / PDF | DeepSeek | delivered | 13/13 + 回归 577/577 |
 | T-106 | 短答不判分 | DeepSeek | delivered | 13/13 + 回归通过 |
 
@@ -33,4 +33,4 @@
 ## 备注
 
 - T-101~T-106 此前仅在本地校验副本，从未入库；2026-12-05 经分支 `feat/t101-t106-backfill` + PR #1 补齐合并至 main。
-- T-104 页面接线（PlatformBridge.reminders/link/note 的 JS 调用方）尚未落地，`web/index.html` 保持 v2.2.0 原样。
+- T-104 页面接线已完成（PB 探测层 + 三处入口），tF23 13/13；web 与 assets/index.html 逐字节同步；CI APK（run 47535932078）已产出。
