@@ -63,6 +63,6 @@
 ## 7. 下一步
 
 1. 真机验 A1 / A4 / A7（两台设备）
-2. 开 T-102：`lib/digest.dart` + `DATE_CHANGED` 接收器 + `test/tF21_digest.dart`
+2. 开 T-102：新增 `lib/digest.dart` + `DATE_CHANGED` 接收器 + `test/tF21_digest.dart`
 3. 补齐 R3 的通知按钮（完成 / 推迟 10 分钟 / 推迟到明早）
 4. 全绿后再合 `main`

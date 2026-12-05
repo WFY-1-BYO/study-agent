@@ -125,3 +125,9 @@
 3. 两条通知的文案定稿。
 
 落点建议：新增 `lib/digest.dart`（纯 Dart 组装内容 + 测试），Android 侧用 `AlarmManager` 每日重排，并补 `DATE_CHANGED` 接收器；测试新建 `test/tF21_digest.dart`，`run_all` 自动纳入。
+
+## 9. 这份文档怎么维护
+
+- 每张卡合并前更新 `STATUS.md`；**过期文档比没有文档更糟**。
+- 改完跑一次自检（装了 `project-handoff` 技能时可用）：`node ~/.dsh/skills/project-handoff/scripts/check-handoff.mjs . app-foundry/dryrun/study-assistant/*.md`
+  它逐个校验文档里反引号包着的路径是否存在、**是否已入库**——「本地有、git 里没有」正是这套交接最容易断的地方。
