@@ -57,7 +57,7 @@ git fetch origin t-101:t-101 && git checkout t-101
 
 | 路径 | 是什么 |
 |---|---|
-| `lib/` | 纯 Dart 内核，21 个模块（models / tasks / plans / session / reminders / studypack / storage / ai / ui …） |
+| `lib/` | 纯 Dart 内核，19 个模块（models / tasks / plans / session / reminders / studypack / storage / ai / ui …） |
 | `test/` | 21 个 `tF*.dart` + `framework.dart`（零依赖测试基座）+ `run_all.dart`（自动发现并汇总） |
 | `web/index.html` | 可交互 App 的**单文件真源**（约 96 KB），与 Dart 内核是**两套实现**，见坑 3 |
 | `web/spec.html` | 规格基准页，`tools/gen_viewer.dart` 生成，给 F14 契约断言用 |
